@@ -1609,7 +1609,7 @@
             <th>Remarks</th>
             <th>PCS</th>
             <th>Weight</th>
-            <th>Time</th>
+            <th>CTDWN</th>
             <th>Direction</th>
             <th>Actions</th>
           </tr>
@@ -3581,6 +3581,51 @@ function flightRowClick(id) {
 // RENDER: COMAT DASHBOARD
 let selectedComatId = null;
 
+// ── COMAT COUNTDOWN ──
+// Which time matters depends on who's looking: outbound COMAT counts down to
+// departure from this station, inbound counts down to arrival here. Each
+// station has its own row for the same physical flight (findFlightPair), so
+// when the record was logged at the other end we use the viewer's row.
+function getComatCountdownTarget(c) {
+  const f = c._flight;
+  if (!f) return null;
+  let leg = getEnhancedFlightById(f.id) || f;
+  if (currentStation !== 'ALL' && f.station && f.station !== currentStation) {
+    const pair = findFlightPair(f);
+    if (!pair) return null; // don't show a departure countdown as if it were the arrival
+    leg = pair;
+  }
+  if (!leg.std) return null;
+  const t = new Date(leg.std).getTime() + ((leg.delay || 0) * 60000);
+  return Number.isNaN(t) ? null : t;
+}
+
+// Same format and colours as the CTDWN column on the Flight Information tab.
+function formatCountdownHTML(targetMs) {
+  const secsLeft = targetMs ? Math.round((targetMs - Date.now()) / 1000) : 0;
+  if (!targetMs || secsLeft <= 0) {
+    return `<span style="color:var(--text-muted);font-family:var(--font-mono);">—</span>`;
+  }
+  const hh = Math.floor(secsLeft / 3600);
+  const mm = Math.floor((secsLeft % 3600) / 60);
+  const ss = secsLeft % 60;
+  const txt = hh > 0
+    ? `${hh}h ${String(mm).padStart(2,'0')}m`
+    : `${String(mm).padStart(2,'0')}m ${String(ss).padStart(2,'0')}s`;
+  const color = secsLeft < 1800 ? 'var(--porter-red)' : secsLeft < 3600 ? 'var(--porter-gold)' : 'var(--porter-teal)';
+  return `<span style="color:${color};font-family:var(--font-mono);">${txt}</span>`;
+}
+
+// Tick the COMAT countdowns every second without re-rendering the whole table.
+setInterval(() => {
+  const page = document.getElementById('page-comat');
+  if (!page || !page.classList.contains('active')) return;
+  document.querySelectorAll('#comat-tbody .comat-ctdwn').forEach(td => {
+    const t = Number(td.dataset.target) || null;
+    td.innerHTML = formatCountdownHTML(t);
+  });
+}, 1000);
+
 function renderComat() {
   const allFlights = getFlights();
   const flights = allFlights.filter(belongsToStation);
@@ -3694,6 +3739,8 @@ function renderComat() {
     const completeBadge = c.status === 'completed' ? '<span class="badge badge-completed">✓ Received</span>' : dirBadge;
     const addedDate = new Date(c.addedAt).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
     const flightDisplay = f ? f.flight : (c.flightId || '').split('_')[0] || c.flightId;
+    // Completed records don't need a countdown — they show "—" (added time stays in the hover tooltip)
+    const ctdwnTarget = c.status !== 'completed' ? getComatCountdownTarget(c) : null;
 
     const actions = c.status !== 'completed'
       ? `<button class="btn btn-primary btn-view" onclick="openDetailModal('${c.id}', event)">View</button>`
@@ -3712,7 +3759,7 @@ function renderComat() {
       <td>${c.description}</td>
       <td class="mono">${c.quantity}</td>
       <td class="mono">${(c.weight !== null && c.weight !== undefined) ? c.weight + ' lb' : '—'}</td>
-      <td class="muted" style="font-size:12px;">${addedDate}</td>
+      <td class="comat-ctdwn" data-target="${ctdwnTarget || ''}" title="COMAT added ${addedDate}">${formatCountdownHTML(ctdwnTarget)}</td>
       <td>${completeBadge}${overdueTag}</td>
       <td onclick="event.stopPropagation()">${actions}</td>
     </tr>`;
